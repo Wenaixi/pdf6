@@ -1,10 +1,10 @@
-# PDF Image Master - Internationalization Resources
+# pdf6pro - Internationalization Resources
 # Aesthetics: Bauhaus Monochrome Edition
 
 LOCALES = {
     "en": {
-        "app_title": "PDF IMAGE MASTER PRO",
-        "darkroom": "DARKROOM STATION",
+        "app_title": "pdf6pro",
+        "darkroom": "pdf6pro | DARKROOM STATION",
         "drop_hint": "DRAG & DROP PDF OR CLICK TO SCAN",
         "assets_label": "DETECTED ASSETS",
         "status_ready": "SYSTEM READY",
@@ -20,6 +20,7 @@ LOCALES = {
         "btn_confirm_ext": "CONFIRM EXTRACTION",
         "btn_confirm_rep": "CONFIRM REPLACEMENT",
         "btn_rotate": "ROTATE 90°",
+        "btn_change_img": "CHANGE SOURCE IMAGE",
         
         "meta_xref": "XREF: {} | PAGE: {}",
         "meta_size": "SIZE: {}x{} | FMT: {}",
@@ -40,7 +41,7 @@ LOCALES = {
     },
     "zh": {
         "app_title": "pdf6pro",
-        "darkroom": "暗房工作室",
+        "darkroom": "pdf6pro | 暗房工作室",
         "drop_hint": "拖入 PDF 或点击进行扫描",
         "assets_label": "已检测到的资源列表",
         "status_ready": "系统就绪",
@@ -56,6 +57,7 @@ LOCALES = {
         "btn_confirm_ext": "确认提取",
         "btn_confirm_rep": "确认替换",
         "btn_rotate": "旋转 90°",
+        "btn_change_img": "更换源图片",
         
         "meta_xref": "引用: {} | 页码: {}",
         "meta_size": "尺寸: {}x{} | 格式: {}",

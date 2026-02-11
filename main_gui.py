@@ -54,6 +54,14 @@ class Darkroom(ctk.CTkToplevel):
         self._update_preview()
 
     def _get_raw_pil(self):
+        # 核心修复：如果是替换模式且已经有新图路径，优先加载新图
+        if self.mode == "replace" and self.img_info.get("temp_new_path"):
+            try:
+                return Image.open(self.img_info["temp_new_path"])
+            except Exception as e:
+                print(f"[pdf6pro] Failed to load new image: {e}")
+                # 失败了再回退到原始逻辑
+        
         pix = fitz.Pixmap(self.parent.processor.doc, self.img_info["xref"])
         if pix.colorspace.n - pix.alpha < 3:
             img_data = pix.tobytes("ppm")
@@ -94,6 +102,14 @@ class Darkroom(ctk.CTkToplevel):
                                command=self._rotate_action)
         btn_rot.pack(fill="x", pady=(5, 10))
 
+        # 换图控制 (仅替换模式)
+        if self.mode == "replace":
+            btn_change = ctk.CTkButton(rot_frame, text=self.en.get("btn_change_img", "CHANGE IMAGE"), corner_radius=0, border_width=1, 
+                                     fg_color="transparent", border_color=THEME["border"], hover_color=THEME["hover"],
+                                     font=THEME["font_btn"],
+                                     command=self._change_image_action)
+            btn_change.pack(fill="x", pady=(0, 10))
+
         # 命名控制 (仅提取模式)
         if self.mode == "extract":
             ctk.CTkLabel(self.ctrl_frame, text=self.en.get("label_filename", "FILENAME"), font=THEME["font_main"]).pack(anchor="w", pady=(20, 0))
@@ -115,6 +131,14 @@ class Darkroom(ctk.CTkToplevel):
         self.current_rotation = (self.current_rotation + 90) % 360
         self.rot_label.configure(text=self.en.get("current_rot", "CURRENT: {}°").format(self.current_rotation))
         self._update_preview()
+
+    def _change_image_action(self):
+        """在暗房内直接更换源图片"""
+        new_img = filedialog.askopenfilename(filetypes=[("Image Files", "*.jpg *.png *.jpeg *.bmp")])
+        if new_img:
+            self.img_info["temp_new_path"] = new_img
+            self.raw_pil_img = self._get_raw_pil()
+            self._update_preview()
 
     def _draw_grid(self):
         """在预览区绘制极简网格背景 (棋盘格)"""
@@ -178,15 +202,28 @@ class Pdf6ProApp(Tk):
         self.t = LOCALES.get(self.current_lang, {})
         self.translatable_widgets = [] # 存储 (widget, key, type)
 
-        self.title(self.t.get("app_title", "PDF IMAGE MASTER PRO"))
-        self.geometry("1000x750")
+        self.title(self.t.get("app_title", "pdf6pro"))
+        
+        ui_cfg = self.config.get("ui_settings", {})
+        win_size = ui_cfg.get("window_size", [1000, 750])
+        self.geometry(f"{win_size[0]}x{win_size[1]}")
+        
         self.configure(fg_color=THEME["bg"])
-        ctk.set_appearance_mode("dark")
+        ctk.set_appearance_mode(self.config.get("appearance", "dark"))
 
-        self.processor = PDFProcessor(output_dir=self.config.get("output_dir", "output"))
+        self.processor = PDFProcessor(
+            output_dir=self.config.get("output_dir", "output"),
+            image_quality=self.config.get("image_quality", 100)
+        )
         self.current_pdf = None
 
         self._setup_ui()
+        
+        # 记忆功能：加载上次打开的文件
+        if ui_cfg.get("remember_last_pdf", True):
+            last_path = ui_cfg.get("last_pdf_path")
+            if last_path and os.path.exists(last_path):
+                self.after(200, lambda: self._load_pdf(last_path))
 
     def _register_widget(self, widget, key, attr="text"):
         """注册需要翻译的组件"""
@@ -291,6 +328,11 @@ class Pdf6ProApp(Tk):
                 self.status_bar.configure(text=self.t["status_no_images"])
                 return
 
+            # 保存最后一次打开的路径
+            ui_cfg = self.config.get("ui_settings", {})
+            ui_cfg["last_pdf_path"] = path
+            self.config.set("ui_settings", ui_cfg)
+
             for img in images:
                 self._add_image_row(img)
             
@@ -377,16 +419,35 @@ class Pdf6ProApp(Tk):
             img_info = next(img for img in self.processor.images_info if img["xref"] == xref)
             new_img_path = img_info["temp_new_path"]
             
-            output_path = os.path.join(self.processor.output_dir, f"MOD_{os.path.basename(self.current_pdf)}")
-            success = self.processor.replace_image_2a(xref, new_img_path, output_path, rotation)
+            # 改进：防止 MOD_MOD_ 嵌套，保持文件名优雅
+            base_name = os.path.basename(self.current_pdf)
+            if not base_name.startswith("MOD_"):
+                base_name = f"MOD_{base_name}"
+            
+            output_path = os.path.join(self.processor.output_dir, base_name)
+            success = self.processor.replace_image_atomic(xref, new_img_path, output_path, rotation)
             if success:
+                # 处理器内部已经完成了物理覆盖和重载，UI 只需要同步刷新
                 messagebox.showinfo(self.t["success_title"], self.t["success_replaced"].format(output_path))
                 self.status_bar.configure(text=self.t["status_replacement_done"])
+                
+                # 关键：手动更新当前路径并触发 UI 全量刷新
+                self.current_pdf = output_path
+                self._load_pdf(output_path)
+                
+                if hasattr(self, 'darkroom') and self.darkroom:
+                    self.darkroom.destroy()
             else:
                 messagebox.showerror(self.t["err_title"], self.t["err_engine"])
         except Exception as e:
             messagebox.showerror(self.t["err_title"], str(e))
 
 if __name__ == "__main__":
-    app = Pdf6ProApp()
-    app.mainloop()
+    try:
+        app = Pdf6ProApp()
+        app.mainloop()
+    except KeyboardInterrupt:
+        print("\n[pdf6pro] System terminated by user.")
+        # 可以在这里添加任何需要的静默退出清理逻辑
+    except Exception as e:
+        print(f"\n[pdf6pro] Unexpected crash: {e}")

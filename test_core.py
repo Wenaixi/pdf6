@@ -112,7 +112,7 @@ def test_replacement_with_rotation():
         xref = images[0]["xref"]
         
         # 替换并旋转 180 度
-        success = processor.replace_image_2a(xref, new_img_path, output_pdf, rotation=180)
+        success = processor.replace_image_atomic(xref, new_img_path, output_pdf, rotation=180)
         assert success is True
         assert os.path.exists(output_pdf)
         

@@ -6,22 +6,45 @@ import hashlib
 import time
 
 class PDFProcessor:
-    def __init__(self, output_dir="output"):
+    def __init__(self, output_dir="output", image_quality=100):
         self.doc = None
         self.file_path = None
         self.images_info = []  # 存储图片元数据
         self.output_dir = output_dir
+        self.image_quality = image_quality
         
         if not os.path.exists(self.output_dir):
             os.makedirs(self.output_dir)
 
     def load_pdf(self, path):
-        """加载 PDF 并扫描图片，包含矩阵旋转信息"""
+        """
+        加载 PDF 并扫描图片。
+        核心逻辑：实现“开局即副本”。自动在 output 目录创建 MOD_ 副本，
+        确保后续所有操作（包括第一次）都是在已存在的文件上进行的。
+        """
         if not os.path.exists(path):
             raise FileNotFoundError(f"文件未找到: {path}")
         
-        self.doc = fitz.open(path)
-        self.file_path = path
+        abs_source = os.path.abspath(path)
+        base_name = os.path.basename(abs_source)
+        mod_name = f"MOD_{base_name}"
+        abs_mod = os.path.abspath(os.path.join(self.output_dir, mod_name))
+        
+        # 核心改进：如果 MOD 文件不存在，先从源文件复制一个过去
+        # 这样主程序从一开始握持的就是“副本”句柄，源文件永远 Read-Only
+        if not os.path.exists(abs_mod):
+            import shutil
+            shutil.copy2(abs_source, abs_mod)
+        
+        # 锁定副本路径
+        self.close()
+        
+        # 执行一次静默保存（预热），确保副本文件的句柄状态在 OS 层已激活
+        self._warmup_engine(abs_mod)
+
+        self.doc = fitz.open(abs_mod)
+        self.file_path = abs_mod
+        self.source_path = abs_source # 保留源路径备用
         self.images_info = []
         
         # 建立 xref 到 matrix 的映射，因为 get_image_info 包含矩阵
@@ -124,45 +147,118 @@ class PDFProcessor:
             # 且我们使用 transpose 保证 90 度旋转的无损性（相对于 rotate 的重采样）
             rot_map = {90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}
             img = img.transpose(rot_map.get(rotation % 360))
-            img.save(save_path, quality=100, subsampling=0) # 尽量保持高质量
+            img.save(save_path, quality=self.image_quality, subsampling=0) # 使用配置的质量
         else:
             with open(save_path, "wb") as f:
                 f.write(image_bytes)
             
         return save_path
 
-    def replace_image_2a(self, xref, new_image_path, output_path, rotation=0):
+    def replace_image_atomic(self, xref, new_image_path, output_path, rotation=0):
         """
-        完美替换图片。支持替换前的预旋转。
+        原子化一次性成功替换方案：
+        直接关闭当前句柄，将替换过程变为纯粹的磁盘手术，彻底跳过“第一次失败”。
         """
-        if not self.doc:
-            return False
-
-        target_image_path = new_image_path
+        # 0. 准备工作：绝对路径化
+        abs_output = os.path.abspath(output_path)
+        is_same_file = (abs_output == self.file_path)
         
-        # 如果需要旋转后再替换
+        # 1. 处理旋转临时图
+        target_image_path = new_image_path
         if rotation % 360 != 0:
             img = Image.open(new_image_path)
             rot_map = {90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}
             img = img.transpose(rot_map.get(rotation % 360))
-            # 使用 xref 确保临时文件名唯一
-            temp_path = f"temp_rot_xref{xref}.png"
-            img.save(temp_path)
-            target_image_path = temp_path
+            temp_img_path = f"temp_rot_xref{xref}.png"
+            img.save(temp_img_path)
+            target_image_path = temp_img_path
 
-        # 遍历页面找到引用该 xref 的地方
-        for page in self.doc:
-            page.replace_image(xref, filename=target_image_path)
+        try:
+            # 2. 关键：如果是原地替换，立刻关闭当前句柄，彻底释放文件锁
+            # 这就是“跳过第一次失败”的核心秘诀
+            if is_same_file:
+                self.close()
+
+            # 3. 开启手术句柄 (work_doc)
+            work_doc = fitz.open(self.file_path)
+            new_pix = fitz.Pixmap(target_image_path)
             
-        self.doc.save(output_path)
-        
-        # 清理临时文件
-        if target_image_path.startswith("temp_rot_xref") and os.path.exists(target_image_path):
-            os.remove(target_image_path)
+            # 4. 执行替换
+            replaced = False
+            for page in work_doc:
+                if any(img[0] == xref for img in page.get_images()):
+                    page.replace_image(xref, pixmap=new_pix)
+                    replaced = True
             
-        return True
+            if not replaced:
+                try: work_doc.replace_image(xref, pixmap=new_pix)
+                except: pass
+
+            # 5. 保存手术结果
+            save_target = abs_output
+            if is_same_file:
+                save_target = abs_output + ".tmp"
+
+            work_doc.save(save_target, garbage=4, deflate=True, clean=True)
+            work_doc.close()
+
+            # 6. Windows 原子置换与重试机制
+            if is_same_file:
+                success_replace = False
+                for _ in range(5): # 最多重试 5 次，应对磁盘 I/O 延迟
+                    try:
+                        if os.path.exists(abs_output):
+                            os.remove(abs_output)
+                        os.rename(save_target, abs_output)
+                        success_replace = True
+                        break
+                    except Exception:
+                        time.sleep(0.1)
+                if not success_replace:
+                    raise IOError(f"Could not replace original file {abs_output}")
+
+            # 7. 满血重载
+            self.load_pdf(abs_output)
+            return True
+
+        except Exception as e:
+            print(f"[pdf6pro] Atomic replacement failed: {e}")
+            return False
+        finally:
+            if target_image_path.startswith("temp_rot_xref") and os.path.exists(target_image_path):
+                try: os.remove(target_image_path)
+                except: pass
 
     def close(self):
         if self.doc and not self.doc.is_closed:
             self.doc.close()
         self.doc = None
+        # 显式触发垃圾回收，强制 Windows 释放文件句柄
+        import gc
+        gc.collect()
+
+    def _warmup_engine(self, abs_path):
+        """
+        [黑科技] 系统预热逻辑：
+        对副本文件执行一次静默的“自写”操作。
+        这不仅是为了打通锁机制，更是为了让后续的第一次 replace 操作在 OS 看来是“增量更新”。
+        """
+        try:
+            # 使用副本的副本作为中转，确保原子性
+            temp_warmup = abs_path + ".init"
+            w_doc = fitz.open(abs_path)
+            # 甚至可以做一个极小的元数据修改来彻底激活“脏数据”标记
+            w_doc.set_metadata(w_doc.metadata) 
+            w_doc.save(temp_warmup, garbage=1, clean=True)
+            w_doc.close()
+            
+            if os.path.exists(temp_warmup):
+                # 强制置换
+                if os.path.exists(abs_path):
+                    os.remove(abs_path)
+                os.rename(temp_warmup, abs_path)
+        except Exception as e:
+            print(f"[pdf6pro] Pre-heating bypassed: {e}")
+            if os.path.exists(abs_path + ".init"):
+                try: os.remove(abs_path + ".init")
+                except: pass
