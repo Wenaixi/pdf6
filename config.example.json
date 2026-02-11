@@ -1,0 +1,11 @@
+{
+    "_comment": "PDF Image Master PRO - Configuration Guide",
+    "language": "en",           // UI Language: 'en' for English, 'zh' for Chinese
+    "output_dir": "output",     // Default directory for extracted images and modified PDFs
+    "appearance": "dark",       // UI Theme: 'dark' (recommended)
+    "image_quality": 100,       // Extraction quality (1-100)
+    "ui_settings": {
+        "window_size": [1000, 750],
+        "remember_last_pdf": true
+    }
+}
