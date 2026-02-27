@@ -30,6 +30,7 @@ This isn't just a utility; it's a "Pixel-Level Redemption." From the first draft
 - **Industrial Extraction**: Extract images with deep matrix analysis to preserve original physical rotation.
 - **Darkroom Station**: A high-contrast preview environment with dynamic checkerboard backgrounds for transparency clarity.
 - **Atomic Replacement**: 1:1 pixel-perfect replacement while maintaining PDF structural integrity.
+- **⚡ Batch Processing**: Multi-threaded batch extraction and conversion for efficient workflow.
 - **Bauhaus Aesthetic**: Zero-radius UI design, pure black theme, and high-precision typography.
 - **i18n Professional**: Seamless English/Chinese switching with a focus on technical clarity.
 
@@ -38,6 +39,7 @@ This isn't just a utility; it's a "Pixel-Level Redemption." From the first draft
 - **Engine**: [PyMuPDF (fitz)](https://github.com/pymupdf/PyMuPDF) - The industry standard for PDF parsing.
 - **GUI**: [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) - Modern, hardware-accelerated interface.
 - **Processing**: [Pillow (PIL)](https://python-pillow.org/) - Lossless image transformation.
+- **Batch**: Multi-threaded processing with progress tracking and report generation.
 - **Design**: Bauhaus-inspired minimalist layout.
 
 ## 🚀 Quick Start
@@ -46,9 +48,18 @@ This isn't just a utility; it's a "Pixel-Level Redemption." From the first draft
 - Python 3.10+
 - Dependencies: `pip install pymupdf customtkinter pillow`
 
-### Execution
+### GUI Mode
 ```bash
 python main_gui.py
+```
+
+### Batch Processing Mode
+```bash
+# Batch extract all images from directory
+python -c "from batch_processor import batch_extract; batch_extract('./pdfs', './output')"
+
+# Batch convert to PNG
+python -c "from batch_processor import batch_convert; batch_convert('./pdfs', 'png', './converted')"
 ```
 
 ## 📐 Design Philosophy
